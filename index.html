@@ -1,0 +1,315 @@
+<!DOCTYPE html> <html lang="ru"> <head> <meta charset="UTF-8"> <meta name="viewport" content="width=device-width, initial-scale=1.0"> <title>Игра «Найди пару»</title> <style>
+        body, html { margin: 0; padding: 0; height: 100%; font-family: sans-serif; background: #f0f2f5; overflow: hidden; }
+        .game-wrapper { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 15px; }
+        .game-header { display: flex; justify-content: space-between; align-items: center; padding: 0 10px 15px 10px; flex-shrink: 0; flex-wrap: wrap; gap: 10px;}
+        .game-stats { font-size: 1.1em; text-align: left; }
+        #instructionText { font-weight: bold; margin-right: 1.5em; }
+        .canvas-container { flex-grow: 1; border: 1px solid #ccc; border-radius: 8px; background: white; min-height: 0; position: relative; }
+        canvas { display: block; width: 100%; height: 100%;}
+        .btn { padding: 8px 16px; font-size: 14px; cursor: pointer; border-radius: 6px; border: 1px solid #ccc; }
+        .modal { display: none; position: fixed; z-index: 100; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.4); justify-content: center; align-items: center; }
+        .modal-content { background-color: #fefefe; margin: auto; padding: 20px; border: 1px solid #888; width: 80%; max-width: 300px; text-align: center; border-radius: 8px; }
+        #imageZoomModal { background: rgba(0,0,0,0.8); cursor: pointer; }
+        #imageZoomModal img { max-width: 50vw; max-height: 50vh; border-radius: 8px; box-shadow: 0 0 30px rgba(0,0,0,0.5); }
+    </style> </head> <body> <div class="game-wrapper"> <div class="game-header"> <div class="game-stats"> <span id="instructionText"></span> <span id="progressText"></span> </div> <button class="btn" onclick="resetGame()">Начать заново</button> </div> <div class="canvas-container"> <canvas id="gameCanvas"></canvas> </div> </div> <div id="successModal" class="modal"> <div class="modal-content"> <h2>Победа!</h2><p>Вы собрали все пары!</p> <button class="btn" onclick="closeSuccessModal()">Закрыть</button> </div> </div> <div id="imageZoomModal" class="modal"> <img id="zoomedImage" src="" alt="Увеличенное изображение"> </div> <script>
+                    const { settings: gameSettings, pairs } = {"settings":{"cardSize":250,"fontSize":17,"backgroundImage":null,"instruction":"История развития понятия функции","colors":["#dbeafe","#e9d5ff","#cce7e8","#fed7d7","#fef3c7"]},"pairs":[{"id":1766162575098,"content":{"1":{"text":"Первые шаги на длительном пути создания общего понятия функции сделали математики"},"2":{"text":"Древнего Вавилона"}},"color":"#dbeafe"},{"id":1766162592681,"content":{"1":{"text":"… астрономы заложили основы новой отрасли математики тригонометрии"},"2":{"text":"Греческие"}},"color":"#e9d5ff"},{"id":1766162612213,"content":{"1":{"text":"Кто проложил путь к первому определению функции, введя определение переменной величины?"},"2":{"text":"Р. Декарт"}},"color":"#cce7e8"},{"id":1766162643556,"content":{"1":{"text":"В каком веке Г. Лейбниц и его ученики начали применять термин «функция»?"},"2":{"text":"в XVII веке"}},"color":"#fed7d7"},{"id":1766162666078,"content":{"1":{"text":"Кто в 1718 году сформулировал определение функции, свободное от геометрического языка?"},"2":{"text":"И. Бернулли"}},"color":"#fef3c7"},{"id":1766162676884,"content":{"1":{"text":"Какой термин И. Ньютон использовал вместо слова «функция»?"},"2":{"text":"ордината"}},"color":"#dbeafe"},{"id":1766162699535,"content":{"1":{"text":"Укажите математика, чьи труды сыграли важную роль в освобождении математического анализа от языка геометрии и механики"},"2":{"text":"Л. Эйлер"}},"color":"#e9d5ff"},{"id":1766162710339,"content":{"1":{"text":"В чьих трудах теория тригонометрических функций впервые была изложена без обращения к геометрии, а показательная и логарифмическая функции стали равноправными с алгебраическими?"},"2":{"text":"Л. Эйлера"}},"color":"#cce7e8"},{"id":1766162777031,"content":{"1":{"text":"Когда в определение функции, кроме идеи соответствия, была включена идея множества?"},"2":{"text":"во второй половине XIX века"}},"color":"#fed7d7"},{"id":1766162795476,"content":{"1":{"text":"Кто ввел понятие обобщенной функции в общем виде?"},"2":{"text":"Л. Шварц"}},"color":"#fef3c7"}]};
+                    const pairShape = {"description":"Горизонтальное соединение","parts":[{"id":1,"width":100,"height":100,"x":0,"y":0,"neighbors":[2]},{"id":2,"width":100,"height":100,"x":100,"y":0,"neighbors":[1]}]};
+                    
+                    let canvas, ctx, bgImage = null;
+                    const gameState = { pieces: [], groups: [], completedPairs: new Set() };
+                    const dragState = { isMouseDown: false, isDragging: false, draggedPiece: null, startX: 0, startY: 0, offsetX: 0, offsetY: 0, lastClickTime: 0 };
+
+                    function getWrappedLines(context, text, maxWidth) {
+                        const lines = [];
+                        const paragraphs = text.split('\\n');
+
+                        for (const paragraph of paragraphs) {
+                            if (paragraph === '') {
+                                lines.push('');
+                                continue;
+                            }
+                            const words = paragraph.split(' ');
+                            let currentLine = words[0];
+                            if (!currentLine) continue;
+
+                            for (let i = 1; i < words.length; i++) {
+                                const word = words[i];
+                                const testLine = currentLine + ' ' + word;
+                                const metrics = context.measureText(testLine);
+                                if (metrics.width < maxWidth) {
+                                    currentLine = testLine;
+                                } else {
+                                    lines.push(currentLine);
+                                    currentLine = word;
+                                }
+                            }
+                            lines.push(currentLine);
+                        }
+                        return lines;
+                    }
+
+                    function drawPiece(ctx, piece) {
+                        const isCompleted = gameState.completedPairs.has(piece.pairId);
+                        ctx.fillStyle = isCompleted ? piece.color : '#f8f9fa';
+                        ctx.strokeStyle = isCompleted ? '#198754' : '#adb5bd';
+                        ctx.lineWidth = isCompleted ? 4 : 2;
+                        ctx.beginPath();
+                        ctx.roundRect(piece.x, piece.y, piece.width, piece.height, [8]);
+                        ctx.fill();
+                        ctx.stroke();
+                        ctx.fillStyle = '#1f2937';
+                        ctx.font = `bold ${gameSettings.fontSize}px Arial`;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        const centerX = piece.x + piece.width / 2;
+                        const maxWidth = piece.width - 20;
+                        const maxHeight = piece.height - 20;
+                        if (piece.content.text) {
+                            const lineHeight = gameSettings.fontSize * 1.2;
+                            const lines = getWrappedLines(ctx, piece.content.text, maxWidth);
+                            
+                            const totalTextHeight = (lines.length - 1) * lineHeight;
+                            let startY = (piece.y + piece.height / 2) - totalTextHeight / 2;
+
+                            lines.forEach((line, i) => {
+                                ctx.fillText(line, centerX, startY + i * lineHeight);
+                            });
+                        } else if (piece.content.image && piece.imageElement?.complete) {
+                            const img = piece.imageElement;
+                            const hRatio = maxWidth / img.width, vRatio = maxHeight / img.height;
+                            const ratio = Math.min(hRatio, vRatio);
+                            const drawWidth = img.width * ratio, drawHeight = img.height * ratio;
+                            const drawX = piece.x + (piece.width - drawWidth) / 2;
+                            const drawY = piece.y + (piece.height - drawHeight) / 2;
+                            ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight);
+                        }
+                    }
+
+                    function render() {
+                        if (!ctx) return;
+                        const rect = canvas.getBoundingClientRect();
+                        ctx.clearRect(0, 0, rect.width, rect.height);
+                        if (bgImage && bgImage.complete) {
+                            const canvasAspect = rect.width / rect.height;
+                            const imageAspect = bgImage.width / bgImage.height;
+                            let sx, sy, sWidth, sHeight;
+
+                            if (canvasAspect > imageAspect) {
+                                sHeight = bgImage.width / canvasAspect;
+                                sWidth = bgImage.width;
+                                sx = 0;
+                                sy = (bgImage.height - sHeight) / 2;
+                            } else {
+                                sWidth = bgImage.height * canvasAspect;
+                                sHeight = bgImage.height;
+                                sx = (bgImage.width - sWidth) / 2;
+                                sy = 0;
+                            }
+                            ctx.drawImage(bgImage, sx, sy, sWidth, sHeight, 0, 0, rect.width, rect.height);
+                        }
+                        gameState.pieces.forEach(piece => drawPiece(ctx, piece));
+                    }
+
+                    function getMousePos(e) {
+                        const rect = canvas.getBoundingClientRect();
+                        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                        return { x: clientX - rect.left, y: clientY - rect.top };
+                    }
+
+                    function getPieceAt(x, y) {
+                        for (let i = gameState.pieces.length - 1; i >= 0; i--) {
+                            const p = gameState.pieces[i];
+                            if (x >= p.x && x <= p.x + p.width && y >= p.y && y <= p.y + p.height) return p;
+                        }
+                        return null;
+                    }
+                    
+                    function showImageModal(src) {
+                        const modal = document.getElementById('imageZoomModal');
+                        document.getElementById('zoomedImage').src = src;
+                        modal.style.display = 'flex';
+                    }
+
+                    function handleMouseDown(e) {
+                        const pos = getMousePos(e);
+                        dragState.isMouseDown = true;
+                        dragState.draggedPiece = getPieceAt(pos.x, pos.y);
+                        
+                        const now = new Date().getTime();
+                        if (now - dragState.lastClickTime < 300 && dragState.draggedPiece && dragState.draggedPiece.content.image) {
+                            showImageModal(dragState.draggedPiece.content.image);
+                            dragState.draggedPiece = null;
+                            dragState.isMouseDown = false;
+                        }
+                        dragState.lastClickTime = now;
+
+                        if (dragState.draggedPiece) {
+                            dragState.isDragging = false;
+                            dragState.offsetX = pos.x - dragState.draggedPiece.x;
+                            dragState.offsetY = pos.y - dragState.draggedPiece.y;
+                            const piecesToMove = dragState.draggedPiece.groupId ? gameState.groups.find(g => g.id === dragState.draggedPiece.groupId).pieces : [dragState.draggedPiece];
+                            gameState.pieces = gameState.pieces.filter(p => !piecesToMove.includes(p));
+                            gameState.pieces.push(...piecesToMove);
+                        }
+                    }
+
+                    function handleMouseMove(e) {
+                        if (!dragState.isMouseDown || !dragState.draggedPiece) return;
+                        dragState.isDragging = true;
+                        const pos = getMousePos(e);
+                        let newX = pos.x - dragState.offsetX;
+                        let newY = pos.y - dragState.offsetY;
+                        
+                        const rect = canvas.getBoundingClientRect();
+
+                        if (dragState.draggedPiece.groupId) {
+                            const group = gameState.groups.find(g => g.id === dragState.draggedPiece.groupId);
+                            if (group) {
+                                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                                group.pieces.forEach(p => {
+                                    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+                                    maxX = Math.max(maxX, p.x + p.width); maxY = Math.max(maxY, p.y + p.height);
+                                });
+                                const groupWidth = maxX - minX, groupHeight = maxY - minY;
+                                const deltaX = newX - dragState.draggedPiece.x, deltaY = newY - dragState.draggedPiece.y;
+                                let finalDeltaX = deltaX, finalDeltaY = deltaY;
+                                if (minX + deltaX < 0) finalDeltaX = -minX;
+                                if (maxX + deltaX > rect.width) finalDeltaX = rect.width - maxX;
+                                if (minY + deltaY < 0) finalDeltaY = -minY;
+                                if (maxY + deltaY > rect.height) finalDeltaY = rect.height - maxY;
+                                group.pieces.forEach(p => { p.x += finalDeltaX; p.y += finalDeltaY; });
+                            }
+                        } else {
+                            if (newX < 0) newX = 0;
+                            if (newX + dragState.draggedPiece.width > rect.width) newX = rect.width - dragState.draggedPiece.width;
+                            if (newY < 0) newY = 0;
+                            if (newY + dragState.draggedPiece.height > rect.height) newY = rect.height - dragState.draggedPiece.height;
+                            dragState.draggedPiece.x = newX;
+                            dragState.draggedPiece.y = newY;
+                        }
+                        render();
+                    }
+                    
+                    function rectsIntersect(p1, p2) { return p1.x < p2.x + p2.width && p1.x + p1.width > p2.x && p1.y < p2.y + p2.height && p1.y + p1.height > p2.y; }
+                    function areInSameGroup(p1, p2) { return p1.groupId && p2.groupId && p1.groupId === p2.groupId; }
+
+                    function handleMouseUp(e) {
+                        if (dragState.isDragging) {
+                            const dragged = dragState.draggedPiece;
+                            const samePairPieces = gameState.pieces.filter(p => p.pairId === dragged.pairId && p.id !== dragged.id && !areInSameGroup(dragged, p));
+                            for (const other of samePairPieces) {
+                                if (dragged.neighbors.includes(other.partId) && rectsIntersect(dragged, other)) {
+                                    const part1 = pairShape.parts.find(p => p.id === dragged.partId);
+                                    const part2 = pairShape.parts.find(p => p.id === other.partId);
+                                    const targetX = other.x + ((part1.x - part2.x) / 100) * gameSettings.cardSize;
+                                    const targetY = other.y + ((part1.y - part2.y) / 100) * gameSettings.cardSize;
+                                    
+                                    const deltaX = targetX - dragged.x;
+                                    const deltaY = targetY - dragged.y;
+                                    dragged.x += deltaX;
+                                    dragged.y += deltaY;
+
+                                    const groupId = Date.now();
+                                    gameState.groups.push({ id: groupId, pieces: [dragged, other], pairId: dragged.pairId });
+                                    dragged.groupId = groupId; other.groupId = groupId;
+
+                                    const finalGroup = gameState.groups.find(g => g.id === groupId);
+                                    const rect = canvas.getBoundingClientRect();
+                                    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                                    finalGroup.pieces.forEach(p => {
+                                        minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+                                        maxX = Math.max(maxX, p.x + p.width); maxY = Math.max(maxY, p.y + p.height);
+                                    });
+                                    let shiftX = 0, shiftY = 0;
+                                    if (minX < 0) shiftX = -minX;
+                                    if (maxX > rect.width) shiftX = rect.width - maxX;
+                                    if (minY < 0) shiftY = -minY;
+                                    if (maxY > rect.height) shiftY = rect.height - maxY;
+                                    if (shiftX !== 0 || shiftY !== 0) {
+                                        finalGroup.pieces.forEach(p => { p.x += shiftX; p.y += shiftY; });
+                                    }
+
+                                    gameState.completedPairs.add(dragged.pairId);
+                                    updateGameProgress();
+                                    if(gameState.completedPairs.size === pairs.length) document.getElementById('successModal').style.display = 'flex';
+                                    break;
+                                }
+                            }
+                        }
+                        dragState.isMouseDown = false;
+                        dragState.isDragging = false;
+                        dragState.draggedPiece = null;
+                        render();
+                    }
+
+                    function updateGameProgress() { document.getElementById('progressText').textContent = `Собрано пар: ${gameState.completedPairs.size} из ${pairs.length}`; }
+
+                    function generateGamePieces() {
+                         gameState.pieces = []; gameState.groups = []; gameState.completedPairs.clear(); let imagePromises = [];
+                         let pieceId = 1;
+                         pairs.forEach(pair => {
+                            pairShape.parts.forEach(part => {
+                                const piece = { id: pieceId++, pairId: pair.id, partId: part.id, x: 0, y: 0, width: (part.width / 100) * gameSettings.cardSize, height: (part.height / 100) * gameSettings.cardSize, color: pair.color, content: pair.content[part.id] || {}, neighbors: part.neighbors, groupId: null };
+                                if(piece.content.image) {
+                                    const img = new Image();
+                                    const promise = new Promise(resolve => img.onload = resolve);
+                                    img.src = piece.content.image; piece.imageElement = img; imagePromises.push(promise);
+                                }
+                                gameState.pieces.push(piece);
+                            });
+                         });
+                         return Promise.all(imagePromises);
+                    }
+
+                    function randomPlacePieces() {
+                        const rect = canvas.getBoundingClientRect(); const margin = 20;
+                        gameState.pieces.forEach(p => { p.x = margin + Math.random() * (rect.width - p.width - margin*2); p.y = margin + Math.random() * (rect.height - p.height - margin*2); });
+                    }
+                    
+                    function resizeCanvasAndRender() {
+                        if (!canvas) return;
+                        const dpr = window.devicePixelRatio || 1;
+                        const container = canvas.parentElement;
+                        const rect = container.getBoundingClientRect();
+                        if (canvas.width !== rect.width * dpr || canvas.height !== rect.height * dpr) {
+                            canvas.width = rect.width * dpr;
+                            canvas.height = rect.height * dpr;
+                            ctx.scale(dpr, dpr);
+                        }
+                        render();
+                    }
+
+                    function initGame() {
+                        canvas = document.getElementById('gameCanvas');
+                        if (!canvas || !pairs || pairs.length === 0) return;
+                        ctx = canvas.getContext('2d');
+                        
+                        document.getElementById('instructionText').textContent = gameSettings.instruction || '';
+
+                        if (gameSettings.backgroundImage) {
+                            bgImage = new Image();
+                            bgImage.onload = () => resizeCanvasAndRender();
+                            bgImage.src = gameSettings.backgroundImage;
+                        }
+                        canvas.addEventListener('mousedown', handleMouseDown);
+                        canvas.addEventListener('mousemove', handleMouseMove);
+                        canvas.addEventListener('mouseup', handleMouseUp);
+                        canvas.addEventListener('mouseleave', handleMouseUp);
+                        canvas.addEventListener('touchstart', (e) => {e.preventDefault(); handleMouseDown(e);});
+                        canvas.addEventListener('touchmove', (e) => {e.preventDefault(); handleMouseMove(e);});
+                        canvas.addEventListener('touchend', (e) => {e.preventDefault(); handleMouseUp(e);});
+                        
+                        generateGamePieces().then(() => { 
+                            randomPlacePieces();
+                            updateGameProgress();
+                            resizeCanvasAndRender();
+                        });
+                        
+                        window.addEventListener('resize', resizeCanvasAndRender);
+                    }
+                    window.resetGame = initGame;
+                    window.closeSuccessModal = () => document.getElementById('successModal').style.display = 'none';
+                    document.getElementById('imageZoomModal').addEventListener('click', () => document.getElementById('imageZoomModal').style.display = 'none');
+                    window.addEventListener('load', initGame);
+                </script> </body> </html>
